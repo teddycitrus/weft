@@ -32,7 +32,7 @@
   <img src="docs/demo.gif" alt="weft cutting a recording, speeding it up and exporting a GIF" width="800">
 </p>
 
-<p align="center"><sub>weft recording itself: <code>weft run examples/weft.weft</code> cuts a stretch out of a recording, speeds it up, exports a GIF and circles the result. 16 seconds, 1.4 MB.</sub></p>
+<p align="center"><sub>weft recording itself: <code>weft run examples/weft.weft</code> cuts a stretch out of a recording, speeds it up, exports a GIF and circles the result. 6 seconds, 872 KB.</sub></p>
 
 <!-- TABLE OF CONTENTS -->
 <details>
@@ -237,7 +237,9 @@ Every export applies one ffmpeg filter graph, in this order:
 5. Keep the trimmed ranges, joining them with split, trim and concat.
 6. Apply speed with `setpts` and chained `atempo`.
 7. Encode: H.264 or VP9, or for a GIF a generated palette with duplicate frames
-   dropped (never more than one second at a time, so timing is preserved). A
+   dropped (never more than one second at a time, so timing is preserved).
+   The last frame is stretched to the exact edited length, so a still ending
+   is held instead of lost. A
    GIF whose frames would take more than 1 GiB to buffer writes its palette in
    a first pass instead, which gives the same bytes with flat memory.
 
@@ -496,7 +498,7 @@ A GIF for a README is mostly a size problem. What helps, in order:
 
 Static UI compresses extremely well because repeated frames are dropped: the
 TodoMVC example script exports to about 480 KB at 800 pixels, and the demo at
-the top is 1.4 MB for 16 seconds at full 1280 x 720 and 24 fps. Moving 3D
+the top is 872 KB for 6 seconds at full 1280 x 720 and 24 fps. Moving 3D
 scenes are the worst case: a 12-second walkthrough of a WebGL site comes to
 5.5 MB at only 640 pixels and 10 fps.
 

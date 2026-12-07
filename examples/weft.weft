@@ -3,7 +3,8 @@
 # then record and export with:
 #   weft app --port 4790 --no-open
 #   weft run examples/weft.weft --mp4 tour.mp4
-#   weft export tour.mp4 --speed 1.25 --width 1280 --gif-fps 24 --gif docs/demo.gif
+#   weft export tour.mp4 --trim 0.5-18.7 --cut 1.6-2.9,5-12.4,16.6-17.1 --speed 1.5
+#     --width 1280 --gif-fps 24 --gif docs/demo.gif
 viewport 1280x720
 goto http://localhost:4790/
 wait-for article.card

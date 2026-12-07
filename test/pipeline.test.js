@@ -102,3 +102,22 @@ test('variable frame rate input exports at a constant frame rate', { skip }, asy
   const info = await probe(out.path);
   assert.equal(Math.round(info.fps), 30);
 });
+
+test('a gif ending on a still frame keeps its full length', { skip }, async () => {
+  // One second of motion, then the last frame held for 1.5 seconds.
+  const src = path.join(dir, 'still-end.mp4');
+  await runFfmpeg(['-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=24:d=1,tpad=stop_mode=clone:stop_duration=1.5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', src]);
+  const out = path.join(dir, 'still-end.gif');
+  const { runExport } = await import('../src/jobs.js');
+  const { buildExportArgs } = await import('../src/export.js');
+  const { gifDelayOffsets } = await import('../src/gif.js');
+  const info = await probe(src);
+  const built = buildExportArgs({ screen: { path: src, width: 320, height: 240, duration: info.duration, hasAudio: false }, edits: {}, format: 'gif', options: { width: 320 }, output: out });
+  await runExport(built);
+  const buf = await fs.readFile(out);
+  const offsets = gifDelayOffsets(buf);
+  const total = offsets.reduce((s, o) => s + buf.readUInt16LE(o), 0) / 100;
+  assert.ok(Math.abs(total - 2.5) < 0.05, `plays for ${total}s, expected 2.5s`);
+  // Without the fix the last 0.4 s of the still is dropped and this is about 2.1.
+  assert.ok(buf.readUInt16LE(offsets.at(-1)) >= 30, 'the last frame carries the rest of the still');
+});

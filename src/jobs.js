@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { buildExportArgs } from './export.js';
 import { runFfmpeg } from './ffmpeg.js';
+import { padGifEnd } from './gif.js';
 import { newId, slugify } from './util.js';
 
 // Runs the ffmpeg passes from buildExportArgs. A palette pre-pass, when there
@@ -14,6 +15,7 @@ export async function runExport(built, { onProgress, signal } = {}) {
       await runFfmpeg(built.prepass, { totalSec, signal, onProgress: onProgress && ((f) => onProgress(f / 2)) });
       await runFfmpeg(built.args, { totalSec, signal, onProgress: onProgress && ((f) => onProgress(0.5 + f / 2)) });
     } else await runFfmpeg(built.args, { totalSec, signal, onProgress });
+    if (built.format === 'gif') await padGifEnd(built.args[built.args.length - 1], built.duration);
   } finally {
     for (const f of built.temp || []) await fs.rm(f, { force: true });
   }

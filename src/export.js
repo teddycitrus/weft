@@ -248,7 +248,7 @@ export function buildExportArgs({ screen, camera = null, edits, format = 'mp4', 
         '-map', '[pal]', '-frames:v', '1', '-update', '1', palette];
       const nIn = inputs.filter((x) => x === '-i').length;
       args.push('-i', palette, '-filter_complex', [...g, `${decimate}[g2]`, `[g2][${nIn}:v]${paletteuse}`].join(';'), ...gifOut);
-      return { args, prepass, temp: [palette], width: W, height: H, fps, duration: editedDuration(screen.duration, e) };
+      return { format, args, prepass, temp: [palette], width: W, height: H, fps, duration: editedDuration(screen.duration, e) };
     }
     g.push(`${decimate},split[g1][g2]`);
     g.push(`[g1]${palettegen}[pal]`);
@@ -272,5 +272,5 @@ export function buildExportArgs({ screen, camera = null, edits, format = 'mp4', 
     }
     args.push(output);
   }
-  return { args, width: W, height: H, fps, duration: editedDuration(screen.duration, e) };
+  return { format, args, width: W, height: H, fps, duration: editedDuration(screen.duration, e) };
 }
