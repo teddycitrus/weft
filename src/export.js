@@ -104,6 +104,10 @@ const QUALITY = {
   webm: { high: 28, balanced: 33, small: 40 },
 };
 
+// Frame memory a one-pass GIF may buffer before switching to two passes.
+// Below it one pass is about 10% faster; above it memory grows without bound.
+export const GIF_BUFFER_LIMIT = 1024 ** 3;
+
 /**
  * @param {object} p
  * @param {{path:string,width:number,height:number,duration:number,hasAudio:boolean}} p.screen
@@ -151,8 +155,14 @@ export function buildExportArgs({ screen, camera = null, edits, format = 'mp4', 
     let cam = `[1:v]${shift},fps=${fps},crop=min(iw\\,ih):min(iw\\,ih),scale=${S}:${S}:flags=lanczos`;
     if (e.camera.mirror) cam += ',hflip';
     const mask = cameraMask(e.camera.shape);
-    cam += mask ? `,format=yuva420p,geq=lum='p(X,Y)':a='${mask}'` : '';
-    g.push(`${cam}[cam]`);
+    if (mask) {
+      // The shape never changes, so the mask is rendered once as a single
+      // frame; alphamerge repeats it for every camera frame. Evaluating the
+      // expression per pixel per frame cost about 4x the rest of the export.
+      g.push(`color=c=black:s=${S}x${S}:r=${fps}:d=${(1 / fps).toFixed(4)},format=gray,geq=lum='${mask}'[cmask]`);
+      g.push(`${cam}[camv]`);
+      g.push('[camv][cmask]alphamerge[cam]');
+    } else g.push(`${cam}[cam]`);
     g.push(`[${vLabel}][cam]overlay=${X}:${Y}:eof_action=pass:format=auto[ov]`);
     vLabel = 'ov';
   }
@@ -224,10 +234,26 @@ export function buildExportArgs({ screen, camera = null, edits, format = 'mp4', 
     const dither = mode === 'smooth' ? 'sierra2_4a' : mode === 'small' ? 'bayer:bayer_scale=5' : 'bayer:bayer_scale=4';
     // Drop repeated frames (static screens) so they cost nothing; GIF frames
     // carry their own delay. Capped at one second so timing stays exact.
-    g.push(`[${vLabel}]mpdecimate=max=${fps},split[g1][g2]`);
-    g.push(`[g1]palettegen=max_colors=${mode === 'small' ? 128 : 256}:stats_mode=${mode === 'small' ? 'diff' : 'full'}[pal]`);
-    g.push(`[g2][pal]paletteuse=dither=${dither}:diff_mode=rectangle[vout]`);
-    args.push('-filter_complex', g.join(';'), '-map', '[vout]', '-fps_mode', 'vfr', '-loop', '0', '-f', 'gif', output);
+    const decimate = `[${vLabel}]mpdecimate=max=${fps}`;
+    const palettegen = `palettegen=max_colors=${mode === 'small' ? 128 : 256}:stats_mode=${mode === 'small' ? 'diff' : 'full'}`;
+    const paletteuse = `paletteuse=dither=${dither}:diff_mode=rectangle[vout]`;
+    const gifOut = ['-map', '[vout]', '-fps_mode', 'vfr', '-loop', '0', '-f', 'gif', output];
+    // palettegen only emits at the end, so a single pass holds every frame
+    // in memory (4 bytes a pixel). Past GIF_BUFFER_LIMIT, write the palette
+    // in a first pass instead: same bytes out, memory stays flat.
+    const buffered = W * H * 4 * fps * editedDuration(screen.duration, e);
+    if (buffered > GIF_BUFFER_LIMIT) {
+      const palette = `${output}.palette.png`;
+      const prepass = [...inputs, '-filter_complex', [...g, `${decimate},${palettegen}[pal]`].join(';'),
+        '-map', '[pal]', '-frames:v', '1', '-update', '1', palette];
+      const nIn = inputs.filter((x) => x === '-i').length;
+      args.push('-i', palette, '-filter_complex', [...g, `${decimate}[g2]`, `[g2][${nIn}:v]${paletteuse}`].join(';'), ...gifOut);
+      return { args, prepass, temp: [palette], width: W, height: H, fps, duration: editedDuration(screen.duration, e) };
+    }
+    g.push(`${decimate},split[g1][g2]`);
+    g.push(`[g1]${palettegen}[pal]`);
+    g.push(`[g2][pal]${paletteuse}`);
+    args.push('-filter_complex', g.join(';'), ...gifOut);
   } else {
     g.push(`[${vLabel}]format=yuv420p[vout]`);
     args.push('-filter_complex', g.join(';'), '-map', '[vout]');

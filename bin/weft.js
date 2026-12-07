@@ -6,10 +6,10 @@ import readline from 'node:readline';
 import { findBrowser } from '../src/browser.js';
 import { listDevices, startCapture } from '../src/capture.js';
 import { buildExportArgs } from '../src/export.js';
-import { contactSheet, ffmpegBins, hardwareH264, probe, requireFfmpeg, runFfmpeg } from '../src/ffmpeg.js';
+import { contactSheet, ffmpegBins, hardwareH264, probe, requireFfmpeg } from '../src/ffmpeg.js';
 import { NativeInk, nativeInkSupported } from '../src/ink.js';
 import { formatInspect, inspectPage } from '../src/inspect.js';
-import { exportRecording } from '../src/jobs.js';
+import { exportRecording, runExport } from '../src/jobs.js';
 import { parseScript, ScriptRunner, scriptSettings } from '../src/script.js';
 import { startServer } from '../src/server.js';
 import { Store } from '../src/store.js';
@@ -371,7 +371,7 @@ async function cmdExport(args, dir) {
     screen: { path: path.resolve(target), width: info.width, height: info.height, duration: info.duration, hasAudio: info.hasAudio },
     edits, format, options: { quality: opts.quality, width: opts.width, dither: opts.gifColors, fps: format === 'gif' ? opts.gifFps : (opts.fps || Math.min(60, Math.round(info.fps) || 30)) }, output: tmp,
   });
-  await runFfmpeg(built.args, { totalSec: built.duration, onProgress: progressBar() });
+  await runExport(built, { onProgress: progressBar() });
   await fs.rename(tmp, out);
   const st = await fs.stat(out);
   endLive();

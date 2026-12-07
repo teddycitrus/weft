@@ -394,8 +394,15 @@ async function serveFile(req, res, file, downloadName = null) {
   try { st = await fs.stat(file); } catch { throw httpError(404, 'not found'); }
   if (!st.isFile()) throw httpError(404, 'not found');
   const type = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
-  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': file.startsWith(UI_DIR) || file.startsWith(SRC_DIR) ? 'no-cache' : 'private, max-age=0' };
+  // Size plus mtime changes whenever a file is rewritten, so revalidation can
+  // answer 304 instead of sending the file again.
+  const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+  const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', ETag: etag, 'Cache-Control': file.startsWith(UI_DIR) || file.startsWith(SRC_DIR) ? 'no-cache' : 'private, max-age=0' };
   if (downloadName) headers['Content-Disposition'] = `attachment; filename="${downloadName.replace(/"/g, '')}"`;
+  if (!downloadName && !req.headers.range && req.headers['if-none-match'] === etag) {
+    res.writeHead(304, { ETag: etag, 'Cache-Control': headers['Cache-Control'] });
+    return res.end();
+  }
   const range = req.headers.range && req.headers.range.match(/bytes=(\d*)-(\d*)/);
   if (range && (range[1] || range[2])) {
     let start = range[1] ? Number(range[1]) : st.size - Number(range[2]);

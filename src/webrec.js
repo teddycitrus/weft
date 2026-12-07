@@ -94,15 +94,29 @@ export class WebRecorder extends EventEmitter {
     this.offFrame = this.page.on('Page.screencastFrame', (f) => this.onFrame(f));
     await this.page.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: W, maxHeight: H, everyNthFrame: 1 });
     this.state = 'recording';
+    this.startTs = Date.now() / 1000;
     // Nudge a paint so the first frame arrives even on a static page.
     await this.page.evaluate('void document.documentElement.offsetHeight; window.__weft && window.__weft.caption("")').catch(() => {});
+    // Headless Chrome can still send nothing for a page that never repaints,
+    // which would save an empty recording. Seed the first frame from a
+    // screenshot if the screencast stays silent. Nothing repainted, so the
+    // page has looked like this since the start.
+    this.seedTimer = setTimeout(() => this.seedFrame(), 300);
+  }
+
+  async seedFrame() {
+    if (this.firstTs !== null) return;
+    const shot = await this.page.send('Page.captureScreenshot', { format: 'jpeg', quality: 92 }).catch(() => null);
+    if (shot && this.firstTs === null && this.state === 'recording') this.addFrame(Buffer.from(shot.data, 'base64'), this.startTs);
   }
 
   onFrame({ data, metadata, sessionId }) {
     this.page.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
     if (this.state !== 'recording') return;
-    const buf = Buffer.from(data, 'base64');
-    const ts = metadata?.timestamp || Date.now() / 1000;
+    this.addFrame(Buffer.from(data, 'base64'), metadata?.timestamp || Date.now() / 1000);
+  }
+
+  addFrame(buf, ts) {
     if (this.firstTs === null) {
       this.firstTs = ts;
       this.startedAt = Math.round(ts * 1000);
@@ -132,6 +146,8 @@ export class WebRecorder extends EventEmitter {
 
   async stop() {
     if (this.state !== 'recording') return;
+    clearTimeout(this.seedTimer);
+    await this.seedFrame();
     this.state = 'stopping';
     try { await this.page.send('Page.stopScreencast'); } catch { /* browser may be gone */ }
     this.offFrame?.();

@@ -42,7 +42,11 @@ export async function mountEditor(root, id) {
   const stageWrap = h('div.stage-wrap', stage);
 
   const playBtn = h('button.btn.icon', { 'aria-label': 'Play', 'data-tip': 'Play  (Space)', onclick: () => togglePlay() }, icon('play'));
-  const timeEl = h('span.time');
+  const timeB = h('b');
+  const timeTotalNode = document.createTextNode('');
+  const timeEl = h('span.time', timeB, timeTotalNode);
+  let timeCur = '';
+  let timeTotal = '';
   const undoBtn = h('button.btn.icon.ghost', { 'aria-label': 'Undo', 'data-tip': 'Undo  (Ctrl+Z)', onclick: () => undo() }, icon('undo'));
   const redoBtn = h('button.btn.icon.ghost', { 'aria-label': 'Redo', 'data-tip': 'Redo  (Ctrl+Shift+Z)', onclick: () => redo() }, icon('redo'));
   const splitBtn = h('button.btn.small', { 'data-tip': 'Split at playhead  (S)', onclick: () => split() }, icon('split'), 'Split');
@@ -246,7 +250,15 @@ export async function mountEditor(root, id) {
     const rs = ranges();
     let pos = 0;
     for (const [a, b] of rs) pos += Math.max(0, Math.min(b, t) - a);
-    timeEl.replaceChildren(h('b', fmtTime(pos / edits.speed, true)), ` / ${fmtTime(editedDuration(dur, edits), true)}`);
+    // The text only changes every tenth of a second; skip the DOM otherwise.
+    const cur = fmtTime(pos / edits.speed, true);
+    const total = ` / ${fmtTime(editedDuration(dur, edits), true)}`;
+    if (cur !== timeCur || total !== timeTotal) {
+      if (total !== timeTotal) timeTotalNode.data = total;
+      timeB.textContent = cur;
+      timeCur = cur;
+      timeTotal = total;
+    }
     playhead.style.left = pct(t);
   }
 
@@ -408,23 +420,24 @@ export async function mountEditor(root, id) {
     } else video.pause();
   }
 
+  // Runs only while playing: skips cut ranges and moves the playhead.
   function frame() {
+    raf = 0;
+    if (video.paused) return;
     raf = requestAnimationFrame(frame);
-    if (!video.paused) {
-      const t = video.currentTime;
-      const rs = ranges();
-      if (!rs.some(([a, b]) => t >= a - 0.02 && t < b)) {
-        const next = rs.find(([a]) => a > t);
-        if (next) video.currentTime = next[0];
-        else { video.pause(); video.currentTime = rs[0][0]; }
-      }
-      video.playbackRate = edits.speed;
-      renderTime();
-      syncCam(false);
+    const t = video.currentTime;
+    const rs = ranges();
+    if (!rs.some(([a, b]) => t >= a - 0.02 && t < b)) {
+      const next = rs.find(([a]) => a > t);
+      if (next) video.currentTime = next[0];
+      else { video.pause(); video.currentTime = rs[0][0]; }
     }
+    video.playbackRate = edits.speed;
+    renderTime();
+    syncCam(false);
   }
 
-  video.addEventListener('play', () => { playBtn.replaceChildren(icon('pause')); syncCam(true); });
+  video.addEventListener('play', () => { playBtn.replaceChildren(icon('pause')); syncCam(true); if (!raf) raf = requestAnimationFrame(frame); });
   video.addEventListener('pause', () => { playBtn.replaceChildren(icon('play')); syncCam(true); renderTime(); });
   video.addEventListener('loadedmetadata', () => renderAll());
   video.addEventListener('seeked', () => renderTime());

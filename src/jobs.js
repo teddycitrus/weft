@@ -5,6 +5,20 @@ import { buildExportArgs } from './export.js';
 import { runFfmpeg } from './ffmpeg.js';
 import { newId, slugify } from './util.js';
 
+// Runs the ffmpeg passes from buildExportArgs. A palette pre-pass, when there
+// is one, reports the first half of the progress.
+export async function runExport(built, { onProgress, signal } = {}) {
+  const totalSec = built.duration;
+  try {
+    if (built.prepass) {
+      await runFfmpeg(built.prepass, { totalSec, signal, onProgress: onProgress && ((f) => onProgress(f / 2)) });
+      await runFfmpeg(built.args, { totalSec, signal, onProgress: onProgress && ((f) => onProgress(0.5 + f / 2)) });
+    } else await runFfmpeg(built.args, { totalSec, signal, onProgress });
+  } finally {
+    for (const f of built.temp || []) await fs.rm(f, { force: true });
+  }
+}
+
 // Export jobs run one at a time so a GIF render never starves a live recording.
 export class Jobs extends EventEmitter {
   constructor(store) {
@@ -79,7 +93,7 @@ export async function exportRecording(store, recId, format, options = {}, { sign
   const final = output || path.join(dir, 'exports', name);
   const tmpFile = `${final}.tmp.${ext}`;
   onTmp?.(tmpFile);
-  const { args, duration, width, height } = buildExportArgs({
+  const built = buildExportArgs({
     screen: { path: path.join(dir, s.file), width: s.width, height: s.height, duration: s.duration, hasAudio: s.hasAudio },
     camera: cam ? { path: path.join(dir, cam.file), offset: cam.offset || 0, hasVideo: cam.hasVideo, hasAudio: cam.hasAudio } : null,
     edits: meta.edits,
@@ -88,7 +102,8 @@ export async function exportRecording(store, recId, format, options = {}, { sign
     output: tmpFile,
   });
   await fs.mkdir(path.dirname(final), { recursive: true });
-  await runFfmpeg(args, { totalSec: duration, onProgress, signal });
+  await runExport(built, { onProgress, signal });
+  const { duration, width, height } = built;
   // Write to a temp name and rename on success, so a failed or cancelled
   // export never leaves a half-written file that looks valid.
   await fs.rename(tmpFile, final);

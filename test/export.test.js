@@ -66,6 +66,21 @@ test('gif export: palette pipeline, no audio, default 800px wide at 15 fps', () 
   assert.deepEqual(r.args.slice(-3), ['-f', 'gif', 'o.gif']);
 });
 
+test('long gif writes the palette in a first pass instead of buffering frames', () => {
+  const short = buildExportArgs({ screen, edits: {}, format: 'gif', output: 'o.gif' });
+  assert.equal(short.prepass, undefined);
+  const long = buildExportArgs({ screen: { ...screen, duration: 600 }, edits: {}, format: 'gif', output: 'o.gif' });
+  const pre = graph({ args: long.prepass });
+  assert.match(pre, /mpdecimate=max=15,palettegen=max_colors=256:stats_mode=full\[pal\]$/);
+  assert.deepEqual(long.prepass.slice(-1), ['o.gif.palette.png']);
+  assert.deepEqual(long.temp, ['o.gif.palette.png']);
+  const g = graph(long);
+  assert.ok(!g.includes('split') && !g.includes('palettegen'));
+  assert.match(g, /mpdecimate=max=15\[g2\];\[g2\]\[1:v\]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle\[vout\]$/);
+  assert.equal(long.args[long.args.indexOf('o.gif.palette.png') - 1], '-i');
+  assert.deepEqual(long.args.slice(-3), ['-f', 'gif', 'o.gif']);
+});
+
 test('small gif mode uses fewer colors', () => {
   const g = graph(buildExportArgs({ screen, edits: {}, format: 'gif', options: { dither: 'small' }, output: 'o.gif' }));
   assert.match(g, /palettegen=max_colors=128:stats_mode=diff/);
@@ -77,7 +92,10 @@ test('camera overlay uses offset, mask and stays inside the frame', () => {
   const r = buildExportArgs({ screen, camera, edits: { camera: { cx: 1, cy: 1, size: 0.2 } }, format: 'mp4', output: 'o.mp4' });
   const g = graph(r);
   assert.match(g, /\[1:v\]setpts=PTS-STARTPTS\+0\.250\/TB/);
-  assert.match(g, /geq=lum='p\(X,Y\)':a=/);
+  // The circle mask is rendered once as a one-frame source, not per frame.
+  assert.match(g, /color=c=black:s=384x384:r=30:d=0\.0333,format=gray,geq=lum='clip\(/);
+  assert.match(g, /\[camv\]\[cmask\]alphamerge\[cam\]/);
+  assert.ok(!g.includes(":a='"), 'no per-frame alpha expression');
   // 20% of 1920 = 384px; bottom-right corner clamps to 1536,696.
   assert.match(g, /overlay=1536:696:eof_action=pass/);
 });

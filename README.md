@@ -59,10 +59,12 @@
       <ul>
         <li><a href="#the-app">The App</a></li>
         <li><a href="#sharing">Sharing</a></li>
+        <li><a href="#drawing">Drawing</a></li>
         <li><a href="#command-line">Command Line</a></li>
       </ul>
     </li>
     <li><a href="#demo-scripts">Demo Scripts</a></li>
+    <li><a href="#demos-recorded-by-an-agent">Demos Recorded By An Agent</a></li>
     <li><a href="#gifs-for-a-readme">GIFs For A README</a></li>
     <li><a href="#configuration">Configuration</a></li>
     <li><a href="#contributing">Contributing</a></li>
@@ -79,14 +81,16 @@ screen, a single window or a browser tab with your camera and microphone, cut
 out the mistakes, then send a friend a link or a file, or drop a GIF into a
 README. There is no account, no upload, no time limit and no watermark.
 
-It also does two things screen recorders usually do not. It can record a
+It also does a few things screen recorders usually do not. It can record a
 website in a clean, exact-size window with a drawn cursor and click effects,
-and it can play a short script against a site so the same demo can be
-re-recorded identically whenever the UI changes.
+play a short script against a site so the same demo can be re-recorded
+identically whenever the UI changes, and let you draw on the screen while
+recording. Scripts run headless, so a coding agent can record a demo of a
+project in the background and hand back the video.
 
-The whole tool is about 4,300 lines of JavaScript with zero npm dependencies.
-It needs Node.js and ffmpeg, and nothing runs in the background when it is
-closed.
+The whole tool is about 5,400 lines of JavaScript plus a 600-line C# drawing
+overlay for Windows, with zero npm dependencies. It needs Node.js and ffmpeg,
+and nothing runs in the background when it is closed.
 
 ![The weft editor](docs/editor.png)
 
@@ -99,7 +103,9 @@ closed.
 | Record | Screen, window or tab (any desktop app), webcam, microphone and system audio. Countdown, pause, resume, restart, discard, and an always-on-top controls window |
 | Record a website | Opens the site in its own window at an exact size such as 1280 x 720, with a drawn cursor, click ripples and shortcut badges |
 | Record a desktop | `weft record` captures a monitor, a window or a region natively through ffmpeg, no browser involved |
-| Script a demo | `weft run demo.weft` clicks, types and scrolls through a site like a person and records it |
+| Draw | Pen, highlighter, arrow and box over the screen or the recorded page, toggled with Ctrl+Shift+D or the pen button. Strokes can fade out on their own |
+| Script a demo | `weft run demo.weft` clicks, types and scrolls through a site like a person, circles and underlines things, and records it headless |
+| Agent demos | `weft inspect` lists a page's selectors, `--sheet` writes a grid of frames to check the result, `--json` prints a summary. A bundled skill lets a coding agent record a project's demo without touching your screen |
 | Edit | Trim, split and cut, crop with aspect presets, speed up to 2x, mute, undo and redo. The camera bubble can be moved, resized, reshaped or hidden after recording |
 | Export | MP4 (H.264 and AAC), WebM (VP9 and Opus) and GIF, with progress and cancel |
 | Share | Copy the video file itself to paste into Discord, Slack or iMessage, or turn on a share link: this computer, your local network, or a public `trycloudflare.com` link |
@@ -149,7 +155,7 @@ flowchart LR
         UI["weft UI<br/><sub>recorder, editor, library</sub>"]
         MR["MediaRecorder<br/><sub>screen, camera, mic</sub>"]
     end
-    CLI["weft CLI<br/><sub>record, web, run, export</sub>"]
+    CLI["weft CLI<br/><sub>record, web, run, inspect, export</sub>"]
     subgraph server["weft server :4777"]
         API["HTTP API<br/><sub>chunks, edits, jobs</sub>"]
         WR["Web recorder<br/><sub>DevTools screencast</sub>"]
@@ -159,6 +165,7 @@ flowchart LR
     CH(["Chrome or Edge<br/><sub>controlled window</sub>"])
     FF["ffmpeg<br/><sub>remux, capture, encode</sub>"]
     LIB[("Library on disk<br/><sub>meta.json, tracks, exports</sub>")]
+    INK["weft-ink.exe<br/><sub>Windows drawing overlay</sub>"]
     CF(["cloudflared<br/><sub>optional tunnel</sub>"])
     FR([Friends])
 
@@ -172,6 +179,8 @@ flowchart LR
     JOBS -->|"filter graph"| FF
     FF -->|"mp4, gif, webm"| LIB
     SHARE --> LIB
+    API -.->|"draw commands"| INK
+    CLI -.->|"draw commands"| INK
     FR -.->|"public link"| CF
     CF -.-> SHARE
 ```
@@ -223,12 +232,51 @@ Every export applies one ffmpeg filter graph, in this order:
 
 1. Convert to a constant frame rate.
 2. Crop, using fractions of the frame, then fit and pad into a fixed even size.
-3. Overlay the camera at its offset, through a circle, rounded or square alpha mask.
+3. Overlay the camera at its offset, through a circle, rounded or square alpha
+   mask. The mask is rendered once as a one-frame source and reused for every
+   frame.
 4. Mix screen and microphone audio after resampling each against its timestamps.
 5. Keep the trimmed ranges, joining them with split, trim and concat.
 6. Apply speed with `setpts` and chained `atempo`.
 7. Encode: H.264 or VP9, or for a GIF a generated palette with duplicate frames
-   dropped (never more than one second at a time, so timing is preserved).
+   dropped (never more than one second at a time, so timing is preserved). A
+   GIF whose frames would take more than 1 GiB to buffer writes its palette in
+   a first pass instead, which gives the same bytes with flat memory.
+
+After a recording is saved, its thumbnail, filmstrip and waveform are built by
+three ffmpeg runs in parallel.
+
+Drawing uses one line protocol (`mode on`, `tool arrow`, `color #e5484d`,
+`fade 3`, `undo`, `clear`) whether the strokes go over the desktop or over a
+recorded page:
+
+```mermaid
+flowchart LR
+    KEY(["Ctrl+Shift+D<br/><sub>or the pen button</sub>"])
+    UI["weft UI<br/><sub>pen, tools, colors</sub>"]
+    API["POST /api/ink"]
+    SSE["GET /api/ink/events<br/><sub>server-sent events</sub>"]
+    INK["weft-ink.exe<br/><sub>layered window over every monitor</sub>"]
+    WR["Web recorder"]
+    PAGE["Page overlay<br/><sub>canvas in a closed shadow root</sub>"]
+    SCR["weft run script<br/><sub>circle, arrow, highlight</sub>"]
+
+    KEY --> INK
+    KEY --> PAGE
+    UI --> API
+    API -->|"stdin line"| INK
+    API --> WR
+    WR -->|"window.__weft.ink"| PAGE
+    SCR --> PAGE
+    INK -->|"stdout state"| SSE
+    PAGE -->|"__weftInkNotify binding"| SSE
+    SSE --> UI
+```
+
+* The overlay window lets clicks through until drawing is turned on, never
+  takes focus, and is captured by ffmpeg like any other window.
+* Only the changed rectangle of the overlay is redrawn on each mouse move.
+* The overlay exits when its stdin closes, so it cannot outlive weft.
 
 The edit model (`src/export.js`) is the same module in Node and in the browser,
 so the editor preview and the export agree on what was kept.
@@ -242,6 +290,7 @@ Hard limits and guarantees:
   poster.
 * Cross-origin POSTs from other sites open in your browser are refused.
 * Exports run one at a time. Chunks are capped at 256 MB and JSON bodies at 1 MB.
+* A GIF export buffers at most 1 GiB of frames before switching to two passes.
 * Deleting a recording moves it to `.trash` in the library rather than erasing it.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
@@ -311,6 +360,24 @@ This starts the server and opens `http://localhost:4777`.
 | E | Export |
 | Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 
+### Drawing
+
+Turn on *Draw on screen* in the recorder (it is on by default), then press
+Ctrl+Shift+D or click the pen in the recording controls. On Windows the strokes
+go over the whole desktop; in website mode they go over the recorded page. The
+controls show the current tool, color, undo and clear.
+
+| Key while drawing | Action |
+| --- | --- |
+| P, H, A, B | Pen, highlighter, arrow, box |
+| 1 to 5 | Red, yellow, blue, green, white |
+| Ctrl+Z or Backspace | Undo the last stroke |
+| C or Delete | Clear everything |
+| Esc or right-click | Stop drawing; clicks reach the apps underneath again |
+
+Demo scripts can also set a fade with `draw fade 3s`, after which all strokes
+fade out together three seconds after the last one.
+
 ### Sharing
 
 From the Share dialog:
@@ -330,13 +397,14 @@ From the Share dialog:
 # Native desktop capture: monitor, window or region, with a microphone
 weft devices
 weft record --window "Visual Studio Code" --audio "Microphone Array" --mp4 vscode.mp4
-weft record --region 0,0,1280,720 --duration 20
+weft record --region 0,0,1280,720 --duration 20   # --no-draw to skip the overlay
 
 # Record a website by hand in a clean 1440 x 900 window, stop with Enter
 weft web localhost:3000 --size 1440x900 --gif demo.gif
 
 # Play a scripted demo headlessly and export it
-weft run examples/todo.weft --gif todo.gif --mp4 todo.mp4
+weft inspect localhost:3000 --shot page.png      # selectors a script can use
+weft run examples/todo.weft --gif todo.gif --mp4 todo.mp4 --sheet sheet.jpg --json
 
 # Convert or edit any video file, no library needed
 weft export screen-recording.mov --trim 2-31 --cut 10-14 --speed 1.5 --out clip.mp4
@@ -385,10 +453,36 @@ wait 1.5s
 | `scroll <pixels or selector>` | Smooth wheel scroll; negative scrolls up |
 | `drag <from> <to>` | Press, glide and release |
 | `caption "text" [time]` | Show a caption pill; `caption off` hides it |
+| `circle`, `underline`, `box`, `highlight <target>` | Draw around, under or over an element, hugging its text |
+| `arrow <from> <to>` | Draw an arrow pointing at `<to>` |
+| `draw <on, off, undo, clear>` | Drawing mode by hand |
+| `draw <pen, highlighter, arrow, box>` | Pick a tool |
+| `draw color <name or #hex>`, `draw fade <time or off>` | Stroke color, and fading |
 | `eval "js"` | Run JavaScript in the page |
 
 Targets are CSS selectors, `text=Something` for visible text, or `x,y`
 coordinates. A failing step stops the run and names the line.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- AGENT -->
+## Demos Recorded By An Agent
+
+`weft run` needs no window, no focus and no audio device, so a coding agent can
+record a demo while you keep working. `skills/weft-demo/SKILL.md` is a skill
+for Claude Code and similar agents. Copy it into your skills folder, then ask
+for a demo of a project. The agent:
+
+1. Starts the project on a free port and waits for it to answer.
+2. Runs `weft inspect <url> --shot page.png` to see the page and get selectors
+   that match exactly one element.
+3. Writes a `.weft` script for one flow, with captions and drawings.
+4. Runs `weft run demo.weft --mp4 demo.mp4 --gif demo.gif --sheet sheet.jpg --json`.
+5. Reads the contact sheet to confirm every step happened, re-records if not,
+   and sends back the files.
+
+Desktop apps are the exception: recording them means capturing the real
+screen, so the skill asks first.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -447,6 +541,12 @@ npm run lint        # syntax check of every file
 npm test            # unit tests plus real ffmpeg pipeline tests
 node scripts/e2e.js # drives Chrome with a fake camera and mic through a full recording
 ```
+
+`node scripts/bench.js` times every export format and preview step (wall
+time, CPU time, peak memory, output size) on generated 1080p fixtures, or on
+your own files with `--screen` and `--camera`. Use it to show a change is
+faster, and compare outputs with ffmpeg's `ssim` filter to show it is not
+worse.
 
 Please keep it dependency-free. Anything that needs a package is a sign the
 work belongs in ffmpeg or the browser instead.

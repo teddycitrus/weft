@@ -76,10 +76,9 @@ export class Store {
     const out = [];
     let names = [];
     try { names = await fs.readdir(this.dir); } catch { return out; }
-    for (const n of names) {
-      if (n.startsWith('.')) continue;
-      try { out.push(await this.get(n)); } catch { /* not a recording */ }
-    }
+    // Read every meta.json at once; entries that are not recordings drop out.
+    const metas = await Promise.all(names.filter((n) => !n.startsWith('.')).map((n) => this.get(n).catch(() => null)));
+    for (const m of metas) if (m) out.push(m);
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -168,10 +167,14 @@ export class Store {
     meta.height = s.height;
     meta.editedDuration = editedDuration(meta.duration, meta.edits);
     const src = path.join(dir, s.file);
-    await thumbnail(src, path.join(dir, 'thumb.jpg'), Math.min(1, s.duration / 2)).catch(() => {});
-    await filmstrip(src, path.join(dir, 'strip.jpg'), s.duration).catch(() => {});
     const audioTrack = s.hasAudio ? s.file : Object.values(meta.tracks).find((t) => t.hasAudio)?.file;
-    meta.waveform = audioTrack ? await waveform(path.join(dir, audioTrack)).catch(() => []) : [];
+    // Independent ffmpeg runs; together they finish in about the time of the filmstrip.
+    const [, , wave] = await Promise.all([
+      thumbnail(src, path.join(dir, 'thumb.jpg'), Math.min(1, s.duration / 2)).catch(() => {}),
+      filmstrip(src, path.join(dir, 'strip.jpg'), s.duration).catch(() => {}),
+      audioTrack ? waveform(path.join(dir, audioTrack)).catch(() => []) : [],
+    ]);
+    meta.waveform = wave;
   }
 
   // Adds an existing video file (drag and drop, or CLI capture output).
