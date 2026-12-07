@@ -29,7 +29,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="weft cutting a recording, speeding it up and exporting a GIF" width="800">
+  <img src="docs/weft-demo.gif" alt="weft cutting a recording, speeding it up and exporting a GIF" width="800">
 </p>
 
 <p align="center"><sub>weft recording itself: <code>weft run examples/weft.weft</code> cuts a stretch out of a recording, speeds it up, exports a GIF and circles the result. 6 seconds, 872 KB.</sub></p>
