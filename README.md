@@ -32,7 +32,7 @@
   <img src="docs/demo.gif" alt="A walkthrough of my 3D portfolio, recorded and exported with weft" width="640">
 </p>
 
-<p align="center"><sub>A walkthrough of <a href="https://github.com/teddycitrus/portfolio">teddycitrus/portfolio</a>, recorded with <code>weft run examples/portfolio.weft</code> and exported with <code>weft export</code>. Nothing else touched it.</sub></p>
+<p align="center"><sub>A walkthrough of <a href="https://github.com/teddycitrus/portfolio">teddycitrus/portfolio</a>, recorded with <code>weft run examples/portfolio.weft</code> then trimmed and exported with <code>weft export</code>.</sub></p>
 
 <!-- TABLE OF CONTENTS -->
 <details>
