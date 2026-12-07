@@ -92,8 +92,6 @@ The whole tool is about 5,400 lines of JavaScript plus a 600-line C# drawing
 overlay for Windows, with zero npm dependencies. It needs Node.js and ffmpeg,
 and nothing runs in the background when it is closed.
 
-![The weft editor](docs/editor.png)
-
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ### What It Does
@@ -499,7 +497,8 @@ A GIF for a README is mostly a size problem. What helps, in order:
 Static UI compresses extremely well because repeated frames are dropped: the
 TodoMVC example script exports to about 480 KB at 800 pixels. The
 portfolio demo at the top is a moving 3D scene, the worst case for GIF, and
-comes to 9.7 MB at 640 pixels and 10 fps with *Small file*.
+comes to 5.5 MB for 12 seconds at 640 pixels and 10 fps with *Sharp*, after
+cutting the loading screen and idle stretches and speeding it up 1.3x.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
