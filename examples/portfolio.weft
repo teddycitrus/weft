@@ -1,7 +1,4 @@
-# Walkthrough of github.com/teddycitrus/portfolio, used for the README demo.
-# The GIF was recorded from a local build and exported with:
-#   weft export <id> --trim 4.6-28.8 --cut 7-11.5,20.6-23.5 --speed 1.3
-#     --width 640 --gif-fps 10 --gif docs/demo.gif
+# Walkthrough of github.com/teddycitrus/portfolio, a 3D site.
 viewport 1280x720
 goto https://johnmannully.com/
 wait 5.2s

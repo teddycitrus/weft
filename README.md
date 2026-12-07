@@ -29,10 +29,10 @@
 </div>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="A walkthrough of my 3D portfolio, recorded and exported with weft" width="640">
+  <img src="docs/demo.gif" alt="weft cutting a recording, speeding it up and exporting a GIF" width="800">
 </p>
 
-<p align="center"><sub>A walkthrough of <a href="https://github.com/teddycitrus/portfolio">teddycitrus/portfolio</a>, recorded with <code>weft run examples/portfolio.weft</code> then trimmed and exported with <code>weft export</code>.</sub></p>
+<p align="center"><sub>weft recording itself: <code>weft run examples/weft.weft</code> cuts a stretch out of a recording, speeds it up, exports a GIF and circles the result. 16 seconds, 1.4 MB.</sub></p>
 
 <!-- TABLE OF CONTENTS -->
 <details>
@@ -495,10 +495,10 @@ A GIF for a README is mostly a size problem. What helps, in order:
 4. **Colors.** *Sharp* suits UI and text, *Smooth* suits gradients and video, *Small file* halves the palette for busy content.
 
 Static UI compresses extremely well because repeated frames are dropped: the
-TodoMVC example script exports to about 480 KB at 800 pixels. The
-portfolio demo at the top is a moving 3D scene, the worst case for GIF, and
-comes to 5.5 MB for 12 seconds at 640 pixels and 10 fps with *Sharp*, after
-cutting the loading screen and idle stretches and speeding it up 1.3x.
+TodoMVC example script exports to about 480 KB at 800 pixels, and the demo at
+the top is 1.4 MB for 16 seconds at full 1280 x 720 and 24 fps. Moving 3D
+scenes are the worst case: a 12-second walkthrough of a WebGL site comes to
+5.5 MB at only 640 pixels and 10 fps.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

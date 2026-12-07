@@ -1,0 +1,32 @@
+# A tour of weft itself, used for the README demo. Start weft on a library
+# holding one recording (here, examples/todo.weft titled "TodoMVC walkthrough"),
+# then record and export with:
+#   weft app --port 4790 --no-open
+#   weft run examples/weft.weft --mp4 tour.mp4
+#   weft export tour.mp4 --speed 1.25 --width 1280 --gif-fps 24 --gif docs/demo.gif
+viewport 1280x720
+goto http://localhost:4790/
+wait-for article.card
+wait 0.6s
+click article.card
+wait-for [aria-label="Play"]
+wait 0.6s
+drag 230,660 420,660
+wait 0.4s
+press Delete
+wait 0.6s
+click text=1.25x
+wait 0.5s
+click [aria-label="Play"]
+wait 2s
+click [aria-label="Play"]
+wait 0.3s
+click text=Export
+wait 0.6s
+click text=GIF
+wait 0.5s
+click ".modal .btn.primary"
+wait-for .export-row 30s
+wait 0.5s
+circle .export-row
+wait 1.8s
