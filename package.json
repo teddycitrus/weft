@@ -1,0 +1,37 @@
+{
+  "name": "weft",
+  "version": "0.1.0",
+  "description": "Local screen recorder for product demos: record websites, desktop apps and scripted walkthroughs, trim and crop them, then export clean MP4s and README-ready GIFs.",
+  "type": "module",
+  "bin": {
+    "weft": "bin/weft.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "ui",
+    "examples"
+  ],
+  "scripts": {
+    "start": "node bin/weft.js",
+    "test": "node --test test/*.test.js",
+    "lint": "node scripts/check.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "screen-recorder",
+    "loom",
+    "demo",
+    "gif",
+    "ffmpeg",
+    "screencast"
+  ],
+  "author": "teddycitrus",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/teddycitrus/weft.git"
+  }
+}

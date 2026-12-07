@@ -1,0 +1,12 @@
+node_modules/
+*.log
+.env
+.env.*
+# local recordings and exports made while developing
+*.mp4
+*.webm
+*.mkv
+*.gif
+!docs/*.gif
+.DS_Store
+Thumbs.db

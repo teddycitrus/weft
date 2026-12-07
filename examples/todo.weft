@@ -1,0 +1,20 @@
+# Typing, keys and captions against the public TodoMVC demo.
+# weft run examples/todo.weft --gif todo.gif
+viewport 1100x620
+goto https://demo.playwright.dev/todomvc/
+wait 800ms
+caption "Add a few todos" 1.8s
+type ".new-todo" "Record the demo"
+press Enter
+type "Trim the boring parts"
+press Enter
+type "Export a GIF for the README"
+press Enter
+wait 600ms
+caption "Tick one off" 1.5s
+click ".todo-list li:nth-child(1) .toggle"
+wait 800ms
+click "text=Completed"
+wait 1.2s
+click "text=All"
+wait 1.5s
