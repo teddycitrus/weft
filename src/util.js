@@ -68,15 +68,15 @@ export function openExternal(target) {
   const cmd = isWin ? 'cmd' : isMac ? 'open' : 'xdg-open';
   const args = isWin ? ['/c', 'start', '""', target.replace(/&/g, '^&')] : [target];
   try {
-    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: isWin }).unref();
+    spawn(cmd, args, { detached: true, windowsHide: true, stdio: 'ignore', windowsVerbatimArguments: isWin }).unref();
   } catch { /* best effort */ }
 }
 
 export function revealFile(file) {
   try {
-    if (isWin) spawn('explorer.exe', [`/select,${file}`], { detached: true, stdio: 'ignore' }).unref();
-    else if (isMac) spawn('open', ['-R', file], { detached: true, stdio: 'ignore' }).unref();
-    else spawn('xdg-open', [path.dirname(file)], { detached: true, stdio: 'ignore' }).unref();
+    if (isWin) spawn('explorer.exe', [`/select,${file}`], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();
+    else if (isMac) spawn('open', ['-R', file], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();
+    else spawn('xdg-open', [path.dirname(file)], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();
   } catch { /* best effort */ }
 }
 
@@ -85,11 +85,11 @@ export function copyFileToClipboard(file) {
   return new Promise((resolve, reject) => {
     let p;
     if (isWin) {
-      p = spawn('powershell.exe', ['-NoProfile', '-Command', 'Set-Clipboard -LiteralPath $args[0]', file], { stdio: 'ignore' });
+      p = spawn('powershell.exe', ['-NoProfile', '-Command', 'Set-Clipboard -LiteralPath $args[0]', file], { windowsHide: true, stdio: 'ignore' });
     } else if (isMac) {
-      p = spawn('osascript', ['-e', `set the clipboard to (POSIX file "${file.replace(/"/g, '\\"')}")`], { stdio: 'ignore' });
+      p = spawn('osascript', ['-e', `set the clipboard to (POSIX file "${file.replace(/"/g, '\\"')}")`], { windowsHide: true, stdio: 'ignore' });
     } else {
-      p = spawn('xclip', ['-selection', 'clipboard', '-t', 'text/uri-list'], { stdio: ['pipe', 'ignore', 'ignore'] });
+      p = spawn('xclip', ['-selection', 'clipboard', '-t', 'text/uri-list'], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
       p.stdin.end(`file://${file}\n`);
     }
     p.on('error', reject);

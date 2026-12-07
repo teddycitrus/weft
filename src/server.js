@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -8,6 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { ffmpegBins, hardwareH264 } from './ffmpeg.js';
 import { findBrowser } from './browser.js';
+import { NativeInk, nativeInkSupported } from './ink.js';
 import { Jobs, publicJob } from './jobs.js';
 import { httpError, Store } from './store.js';
 import { WebRecorder } from './webrec.js';
@@ -30,6 +32,13 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
   const jobs = new Jobs(store);
   const web = new Map(); // recording id -> WebRecorder
   const tunnel = { proc: null, url: null };
+  // Drawing: one native overlay for screen recordings (Windows), plus the
+  // in-page layer of each website recording. Both report state here.
+  const ink = new NativeInk();
+  const inkEvents = new EventEmitter();
+  let inkOwner = null;
+  ink.on('state', (state) => inkEvents.emit('state', { source: 'screen', id: inkOwner, state }));
+  ink.on('exit', () => inkEvents.emit('state', { source: 'screen', id: inkOwner, state: null }));
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -89,7 +98,7 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
       return sendJson(res, 200, {
         version: VERSION, dataDir: dir, ffmpeg: b.ok ? b.version : null, browser: !!findBrowser(),
         hwEncoder: b.ok ? hardwareH264() : null, lan: host === '0.0.0.0' ? lanAddresses().map((a) => `http://${a}:${port}`) : [],
-        tunnel: tunnel.url, cloudflared: !!(await findCloudflared()), platform: process.platform,
+        tunnel: tunnel.url, cloudflared: !!(await findCloudflared()), platform: process.platform, ink: nativeInkSupported(),
       });
     }
     if (p === '/api/recordings' && req.method === 'GET') return sendJson(res, 200, await store.list());
@@ -133,6 +142,7 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
       if (action === 'finish' && req.method === 'POST') {
         const body = await readJson(req);
         const offsets = { ...(body.offsets || {}) };
+        if (inkOwner === id) { await ink.stop(); inkOwner = null; }
         const wr = web.get(id);
         if (wr) {
           await wr.stop().catch(() => {});
@@ -210,11 +220,12 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
         height: clampInt(body.height, 240, 2160, 720),
         scale: [1, 2].includes(Number(body.scale)) ? Number(body.scale) : 1,
         fps: clampInt(body.fps, 10, 60, 30),
-        headless: false,
+        headless: process.env.WEFT_WEB_HEADLESS === '1', // tests only
         output: path.join(store.recDir(meta.id), 'screen.part'),
-        overlay: { keys: body.keys !== false, clicks: body.clicks !== false },
+        overlay: { keys: body.keys !== false, clicks: body.clicks !== false, ink: body.draw !== false },
       });
       web.set(meta.id, rec);
+      rec.on('ink', (state) => inkEvents.emit('state', { source: 'website', id: meta.id, state }));
       try {
         await rec.open();
         await rec.goto(target);
@@ -235,6 +246,29 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
       return sendJson(res, 200, { state: rec.ended ? 'closed' : rec.state, elapsed: rec.elapsed(), startedAt: rec.startedAt });
     }
 
+    if (p === '/api/ink' && req.method === 'POST') {
+      // { id, cmd }: id of a website recording targets its page, anything else
+      // the native overlay. cmd "start" / "stop" manage the native overlay.
+      const body = await readJson(req);
+      const cmd = String(body.cmd || 'state');
+      const wr = body.id ? web.get(body.id) : null;
+      if (wr) return sendJson(res, 200, { source: 'website', state: await wr.ink(cmd) });
+      if (cmd === 'stop') { await ink.stop(); inkOwner = null; return sendJson(res, 200, { source: 'screen', state: null }); }
+      if (cmd === 'start') {
+        if (!nativeInkSupported()) throw httpError(400, 'Drawing on the screen is available on Windows only.');
+        inkOwner = body.id || null;
+        return sendJson(res, 200, { source: 'screen', state: await ink.start() });
+      }
+      return sendJson(res, 200, { source: 'screen', state: ink.proc ? await ink.command(cmd) : null });
+    }
+    if (p === '/api/ink/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      const send = (e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
+      inkEvents.on('state', send);
+      req.on('close', () => inkEvents.off('state', send));
+      if (ink.state) send({ source: 'screen', id: inkOwner, state: ink.state });
+      return res.write(': ok\n\n');
+    }
     if (p === '/api/tunnel' && req.method === 'POST') return sendJson(res, 200, { url: await startTunnel() });
     if (p === '/api/tunnel' && req.method === 'DELETE') {
       tunnel.proc?.kill();
@@ -250,7 +284,7 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
     if (tunnel.url) return tunnel.url;
     const bin = await findCloudflared();
     if (!bin) throw httpError(400, 'Public links need cloudflared installed (winget install Cloudflare.cloudflared or brew install cloudflared).');
-    const proc = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${server.address().port}`], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const proc = spawn(bin, ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${server.address().port}`], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     tunnel.proc = proc;
     const url = await new Promise((resolve, reject) => {
       let buf = '';
@@ -280,6 +314,7 @@ export async function startServer({ dir, port = 4777, host = '127.0.0.1', log = 
   });
   const shutdown = async () => {
     for (const r of web.values()) await r.close().catch(() => {});
+    await ink.stop();
     tunnel.proc?.kill();
     server.close();
   };
@@ -311,7 +346,7 @@ async function findCloudflared() {
     '/opt/homebrew/bin/cloudflared', '/usr/local/bin/cloudflared'].filter(Boolean);
   for (const c of candidates) {
     const ok = await new Promise((resolve) => {
-      const p = spawn(c, ['--version'], { stdio: 'ignore' });
+      const p = spawn(c, ['--version'], { windowsHide: true, stdio: 'ignore' });
       p.on('error', () => resolve(false));
       p.on('exit', (code) => resolve(code === 0));
     });

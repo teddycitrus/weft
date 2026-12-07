@@ -32,6 +32,12 @@ export class WebRecorder extends EventEmitter {
     Object.assign(this, { browser: b, page: b.page });
     b.cdp.on('close', () => this.emit('closed'));
     b.proc.on('exit', () => this.emit('closed'));
+    // Drawing state changes (hotkey, toolbar, scripts) are reported back here.
+    await this.page.send('Runtime.addBinding', { name: '__weftInkNotify' });
+    this.page.on('Runtime.bindingCalled', (p) => {
+      if (p.name !== '__weftInkNotify') return;
+      try { this.inkState = JSON.parse(p.payload); this.emit('ink', this.inkState); } catch { /* ignore */ }
+    });
     await this.page.send('Page.addScriptToEvaluateOnNewDocument', {
       source: `window.__weftOptions=${JSON.stringify({ keys: true, ...this.overlay })};${OVERLAY_SOURCE}`,
     });
@@ -63,6 +69,13 @@ export class WebRecorder extends EventEmitter {
     await this.page.navigate(url);
   }
 
+  // Sends one drawing command (see overlay.js) and returns the drawing state.
+  async ink(cmd) {
+    const s = await this.page.evaluate(`window.__weft ? window.__weft.ink(${JSON.stringify(String(cmd))}) : null`).catch(() => null);
+    if (s) this.inkState = s;
+    return s;
+  }
+
   async start() {
     if (this.state === 'recording') return;
     const { ffmpeg } = requireFfmpeg();
@@ -73,7 +86,7 @@ export class WebRecorder extends EventEmitter {
       '-f', 'image2pipe', '-c:v', 'mjpeg', '-framerate', String(this.fps), '-i', 'pipe:0',
       '-vf', `scale=${W}:${H}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,format=yuv420p`,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '14', '-g', String(this.fps * 2), '-r', String(this.fps),
-      '-f', 'matroska', this.output], { stdio: ['pipe', 'ignore', 'pipe'] });
+      '-f', 'matroska', this.output], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
     this.encErr = '';
     this.encoder.stderr.on('data', (d) => (this.encErr += d));
     this.encoder.stdin.on('error', () => {});

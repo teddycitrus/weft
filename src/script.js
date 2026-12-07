@@ -1,4 +1,5 @@
-import { parseDuration, parseSize, sleep } from './util.js';
+import { INK_PALETTE } from './overlay.js';
+import { normalizeUrl, parseDuration, parseSize, sleep } from './util.js';
 
 // A .weft script is one command per line. Arguments are separated by spaces;
 // wrap text containing spaces in double quotes. Lines starting with # are comments.
@@ -17,6 +18,15 @@ import { parseDuration, parseSize, sleep } from './util.js';
 //   hover <selector>             alias for move
 //   caption "text" [duration]    show a caption; caption off hides it
 //   eval "js"                    run JavaScript in the page
+//   circle <selector>            draw a circle around an element
+//   underline <selector>         underline an element
+//   box <selector>               draw a box around an element
+//   highlight <selector>         run a highlighter over an element
+//   arrow <from> <to>            draw an arrow pointing at <to>
+//   draw <on|off|clear|undo>     toggle draw mode by hand, or erase
+//   draw <pen|highlighter|arrow|box>
+//   draw color <red|yellow|blue|green|white|#hex>
+//   draw fade <duration|off>     how long drawings stay (default 3s)
 //
 // Selectors are CSS, or text=Something to match visible text.
 export function tokenize(line) {
@@ -56,7 +66,17 @@ export function tokenize(line) {
 const COMMANDS = {
   viewport: [1, 2], goto: [1, 1], wait: [1, 1], 'wait-for': [1, 2], move: [1, 1], hover: [1, 1],
   click: [1, 1], type: [1, 2], press: [1, 1], scroll: [1, 1], drag: [2, 2], caption: [1, 2], eval: [1, 1],
+  circle: [1, 1], underline: [1, 1], box: [1, 1], highlight: [1, 1], arrow: [2, 2], draw: [1, 2],
 };
+
+const DRAW_ACTIONS = ['on', 'off', 'clear', 'undo', 'pen', 'highlighter', 'arrow', 'box', 'color', 'fade'];
+export const COLOR_NAMES = { red: INK_PALETTE[0], yellow: INK_PALETTE[1], blue: INK_PALETTE[2], green: INK_PALETTE[3], white: INK_PALETTE[4] };
+
+function inkColor(v) {
+  const c = COLOR_NAMES[String(v).toLowerCase()] || String(v);
+  if (!/^#[0-9a-f]{6}$/i.test(c)) throw new Error(`unknown color ${v} (use ${Object.keys(COLOR_NAMES).join(', ')} or #rrggbb)`);
+  return c.toLowerCase();
+}
 
 export function parseScript(text) {
   const cmds = [];
@@ -74,6 +94,15 @@ export function parseScript(text) {
     }
     if (name === 'wait') parseDuration(args[0]);
     if (name === 'viewport') parseSize(args[0]);
+    if (name === 'draw') {
+      const act = args[0].toLowerCase();
+      if (!DRAW_ACTIONS.includes(act)) throw new Error(`line ${idx + 1}: draw takes ${DRAW_ACTIONS.join(', ')}`);
+      if ((act === 'color' || act === 'fade') !== (args.length === 2)) throw new Error(`line ${idx + 1}: draw ${act} ${act === 'color' || act === 'fade' ? 'needs a value' : 'takes no value'}`);
+      try {
+        if (act === 'color') inkColor(args[1]);
+        if (act === 'fade' && args[1] !== 'off') parseDuration(args[1]);
+      } catch (e) { throw new Error(`line ${idx + 1}: ${e.message}`); }
+    }
     cmds.push({ cmd: name, args, line: idx + 1 });
   });
   return cmds;
@@ -107,8 +136,14 @@ export class ScriptRunner {
   }
 
   async point(target) {
+    return this.locate(target);
+  }
+
+  // Finds an element (or x,y) and returns its center and box in viewport pixels,
+  // scrolling it into view first when needed.
+  async locate(target) {
     const m = String(target).match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-    if (m) return { x: Number(m[1]), y: Number(m[2]) };
+    if (m) return { x: Number(m[1]), y: Number(m[2]), left: Number(m[1]), top: Number(m[2]), width: 0, height: 0 };
     const found = await this.page.evaluate(`(async () => {
       const sel = ${JSON.stringify(target)};
       const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
@@ -131,7 +166,16 @@ export class ScriptRunner {
         await new Promise((res) => setTimeout(res, 700));
       }
       const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      // Drawings hug the text when a block element (a heading, a paragraph) is
+      // much wider than what it says.
+      let t = null;
+      if (!/^inline/.test(getComputedStyle(el).display) && (el.innerText || '').trim()) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const q = range.getBoundingClientRect();
+        if (q.width > 0 && q.width < r.width * 0.85) t = { left: q.left, top: q.top, width: q.width, height: q.height };
+      }
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, left: r.left, top: r.top, width: r.width, height: r.height, text: t };
     })()`);
     if (!found) throw new Error(`nothing matches ${target}`);
     return found;
@@ -146,23 +190,100 @@ export class ScriptRunner {
     const dy = y - this.y;
     const dist = Math.hypot(dx, dy);
     const dur = ms ?? Math.min(900, Math.max(250, dist * 1.1));
-    const steps = Math.max(2, Math.round(dur / 16));
     const sx = this.x;
     const sy = this.y;
     // Slight arc looks more like a hand than a straight line.
     const bend = Math.min(60, dist * 0.12);
     const nx = dist ? -dy / dist : 0;
     const ny = dist ? dx / dist : 0;
-    for (let i = 1; i <= steps; i++) {
-      const t = easeInOut(i / steps);
-      const arc = Math.sin(Math.PI * t) * bend;
-      const px = sx + dx * t + nx * arc;
-      const py = sy + dy * t + ny * arc;
-      await this.mouse('mouseMoved', px, py, this.buttons ? { button: 'left' } : {});
-      await sleep(dur / steps);
-    }
+    await this.follow((t) => {
+      const e = easeInOut(t);
+      const arc = Math.sin(Math.PI * e) * bend;
+      return [sx + dx * e + nx * arc, sy + dy * e + ny * arc];
+    }, dur);
     this.x = x;
     this.y = y;
+  }
+
+  // Moves the mouse along path(t), t in 0..1, over ms milliseconds. Positions
+  // come from the real clock, so the motion takes exactly ms even when a
+  // dispatch is slow, and frames are never wasted on a fixed sleep.
+  async follow(path, ms) {
+    const start = performance.now();
+    for (;;) {
+      const t = Math.min(1, (performance.now() - start) / ms);
+      const [px, py] = path(t);
+      await this.mouse('mouseMoved', px, py, this.buttons ? { button: 'left' } : {});
+      if (t >= 1) return;
+      await sleep(Math.max(0, 16 - ((performance.now() - start) % 16)));
+    }
+  }
+
+  async ink(cmd) {
+    return this.page.evaluate(`window.__weft ? window.__weft.ink(${JSON.stringify(cmd)}) : null`);
+  }
+
+  // Draws one stroke with the given tool along path(t) by pressing the mouse
+  // in draw mode, exactly as a person would. Draw mode and tool are restored.
+  async stroke(tool, path, ms) {
+    const before = await this.ink('state');
+    if (!before) throw new Error('drawing is not available on this page');
+    const [sx, sy] = path(0);
+    await this.glide(sx, sy);
+    await this.ink('mode on');
+    await this.ink(`tool ${tool}`);
+    await sleep(80);
+    this.buttons = 1;
+    await this.mouse('mousePressed', sx, sy, { button: 'left', clickCount: 1 });
+    await this.follow(path, ms);
+    const [ex, ey] = path(1);
+    this.buttons = 0;
+    await this.mouse('mouseReleased', ex, ey, { button: 'left', clickCount: 1 });
+    this.x = ex;
+    this.y = ey;
+    await this.ink(`tool ${before.tool}`);
+    if (!before.drawing) await this.ink('mode off');
+    await sleep(150);
+  }
+
+  async shape(kind, a, b) {
+    const found = await this.locate(a);
+    const r = found.text ? { ...found.text, x: found.text.left + found.text.width / 2, y: found.text.top + found.text.height / 2 } : found;
+    if (kind === 'circle') {
+      // A slightly loose ellipse that overshoots its start, like a quick pen loop.
+      const cx = r.x, cy = r.y;
+      const rx = r.width / 2 + 14, ry = r.height / 2 + 10;
+      const start = -2.4, sweep = Math.PI * 2 * 1.08;
+      return this.stroke('pen', (t) => {
+        const th = start + sweep * easeInOut(t);
+        const wob = 1 + 0.035 * Math.sin(th * 3 + 1);
+        return [cx + Math.cos(th) * rx * wob, cy + Math.sin(th) * ry * wob];
+      }, 750);
+    }
+    if (kind === 'underline') {
+      const y = r.top + r.height + 5, x0 = r.left - 3, x1 = r.left + r.width + 3;
+      return this.stroke('pen', (t) => { const e = easeInOut(t); return [x0 + (x1 - x0) * e, y + Math.sin(Math.PI * e) * 2.5 - e * 2]; }, 450);
+    }
+    if (kind === 'highlight') {
+      const y = r.y, x0 = r.left - 2, x1 = r.left + r.width + 2;
+      // Highlighters are yellow unless the script picked a color.
+      if (!this.colorSet) await this.ink(`color ${COLOR_NAMES.yellow}`);
+      await this.stroke('highlighter', (t) => [x0 + (x1 - x0) * easeInOut(t), y], 500);
+      if (!this.colorSet) await this.ink(`color ${COLOR_NAMES.red}`);
+      return;
+    }
+    if (kind === 'box') {
+      const x0 = r.left - 8, y0 = r.top - 6, x1 = r.left + r.width + 8, y1 = r.top + r.height + 6;
+      return this.stroke('box', (t) => { const e = easeInOut(t); return [x0 + (x1 - x0) * e, y0 + (y1 - y0) * e]; }, 500);
+    }
+    // arrow a -> b: ends just outside b's box, on the line from a.
+    const to = await this.locate(b);
+    const dx = to.x - r.x, dy = to.y - r.y, len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const hw = to.width / 2 + 8, hh = to.height / 2 + 8;
+    const back = Math.min(ux ? hw / Math.abs(ux) : Infinity, uy ? hh / Math.abs(uy) : Infinity, len * 0.8);
+    const ex = to.x - ux * back, ey = to.y - uy * back;
+    return this.stroke('arrow', (t) => { const e = easeInOut(t); return [r.x + (ex - r.x) * e, r.y + (ey - r.y) * e]; }, 550);
   }
 
   async click(target) {
@@ -223,7 +344,7 @@ export class ScriptRunner {
     const [a, b] = c.args;
     switch (c.cmd) {
       case 'viewport': return;
-      case 'goto': return this.page.navigate(a);
+      case 'goto': return this.page.navigate(normalizeUrl(a));
       case 'wait': return sleep(parseDuration(a));
       case 'wait-for': {
         const until = Date.now() + parseDuration(b, 15000);
@@ -262,6 +383,19 @@ export class ScriptRunner {
         if (a === 'off') return this.page.evaluate('window.__weft && window.__weft.caption("")');
         return this.page.evaluate(`window.__weft && window.__weft.caption(${JSON.stringify(a)}, ${b ? parseDuration(b) : 0})`);
       case 'eval': return this.page.evaluate(a);
+      case 'circle':
+      case 'underline':
+      case 'box':
+      case 'highlight':
+      case 'arrow': return this.shape(c.cmd, a, b);
+      case 'draw': {
+        const act = a.toLowerCase();
+        if (act === 'on' || act === 'off') return this.ink(`mode ${act}`);
+        if (act === 'clear' || act === 'undo') return this.ink(act);
+        if (act === 'color') { this.colorSet = true; return this.ink(`color ${inkColor(b)}`); }
+        if (act === 'fade') return this.ink(`fade ${b === 'off' ? 0 : parseDuration(b) / 1000}`);
+        return this.ink(`tool ${act}`);
+      }
       default: throw new Error(`unknown command ${c.cmd}`);
     }
   }

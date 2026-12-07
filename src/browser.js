@@ -23,7 +23,7 @@ export function findBrowser() {
       '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser');
   } else {
     for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'brave-browser']) {
-      const r = spawnSync('which', [name], { encoding: 'utf8' });
+      const r = spawnSync('which', [name], { windowsHide: true, encoding: 'utf8' });
       if (r.status === 0) candidates.push(r.stdout.trim());
     }
   }
@@ -149,7 +149,7 @@ export async function launchBrowser({ headless = true, width = 1280, height = 72
   if (headless) args.push('--headless=new', '--hide-scrollbars', '--mute-audio', '--enable-gpu', '--use-angle=default');
   if (appUrl) args.push(`--app=${appUrl}`);
   else args.push('about:blank');
-  const proc = spawn(exe, args, { stdio: 'ignore' });
+  const proc = spawn(exe, args, { windowsHide: true, stdio: 'ignore' });
   const portFile = path.join(profile, 'DevToolsActivePort');
   let wsUrl = null;
   for (let i = 0; i < 200 && !wsUrl; i++) {

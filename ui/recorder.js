@@ -2,8 +2,10 @@ import { api, field, fmtTime, h, icon, seg, store, toast, toggle } from './lib.j
 
 const DEFAULTS = {
   mode: 'screen', camera: 'off', mic: 'default', systemAudio: true, quality: '1080', fps: 30, countdown: true,
-  floating: true, url: '', size: '1280x720', scale: 1, keys: true,
+  floating: true, url: '', size: '1280x720', scale: 1, keys: true, draw: true,
 };
+const PALETTE = ['#e5484d', '#ffd60a', '#3b82f6', '#22c55e', '#ffffff'];
+const TOOLS = [['pen', 'Pen (P)'], ['marker', 'Highlighter (H)', 'highlighter'], ['arrow', 'Arrow (A)'], ['box', 'Box (B)']];
 const QUALITY = { 720: 5e6, 1080: 8e6, 1440: 12e6, native: 16e6 };
 const SIZES = [['1280x720', '1280 x 720'], ['1440x900', '1440 x 900'], ['1920x1080', '1920 x 1080'], ['390x844', 'Phone 390 x 844']];
 
@@ -63,6 +65,7 @@ export async function mountRecorder(root) {
   let meterCtx = null;
   let session = null;
   const supportsPip = 'documentPictureInPicture' in window;
+  const info = await api.get('/api/info').catch(() => ({}));
 
   const camSelect = h('select.select', { 'aria-label': 'Camera' });
   const micSelect = h('select.select', { 'aria-label': 'Microphone' });
@@ -151,6 +154,8 @@ export async function mountRecorder(root) {
       SIZES.map(([v, l]) => h('option', { value: v, selected: v === s.size }, l)))),
     field('Sharpness', seg([[1, '1x'], [2, '2x']], s.scale, (v) => { s.scale = v; save(); })),
     field('Show keystrokes', toggle(s.keys, (v) => { s.keys = v; save(); }, 'Show shortcut keys on screen')));
+  // Website mode draws inside the page; screen mode needs the native overlay.
+  const drawField = field('Drawing', h('div.row', toggle(s.draw, (v) => { s.draw = v; save(); }, 'Draw on screen'), h('span.muted', 'Ctrl+Shift+D while recording')));
 
   const modeSeg = seg([['screen', 'Screen, window or tab'], ['website', 'Website']], s.mode, (v) => { s.mode = v; save(); syncMode(); }, { wide: true });
   const startBtn = h('button.btn.rec.start', { onclick: () => start() }, h('span.dot'), 'Start recording');
@@ -158,6 +163,7 @@ export async function mountRecorder(root) {
     screenFields.classList.toggle('hidden', s.mode !== 'screen');
     siteFields.classList.toggle('hidden', s.mode !== 'website');
     note.classList.toggle('hidden', s.mode !== 'website');
+    drawField.classList.toggle('hidden', s.mode === 'screen' && !info.ink);
     note.textContent = 'Opens the site in its own window at an exact size. Close the window or press Stop to finish.';
   };
 
@@ -173,6 +179,7 @@ export async function mountRecorder(root) {
       field('Microphone', h('div', micSelect, meter)),
       screenFields,
       siteFields,
+      drawField,
       note,
       startBtn)));
   syncMode();
@@ -238,7 +245,10 @@ export async function mountRecorder(root) {
     const screenStream = new MediaStream([vt, ...(audio ? [audio] : [])]);
     const tracks = [{ name: 'screen', stream: screenStream, mime: pickMime(audio ? 'av' : 'v'), bps: QUALITY[s.quality] || 8e6 }];
     if (camStream) tracks.push({ name: 'camera', stream: new MediaStream(camStream.getVideoTracks()), mime: pickMime('v'), bps: 2.5e6 });
-    const sess = new Session({ mode: 'screen', tracks, pip, countdown: s.countdown, ctx, stopOnEnded: vt, cleanup: () => display.getTracks().forEach((t) => t.stop()) });
+    // The native overlay sits on the desktop, so it only shows up in
+    // full-screen captures, not in a single window or tab.
+    const ink = s.draw && info.ink && vt.getSettings().displaySurface === 'monitor' ? 'screen' : null;
+    const sess = new Session({ mode: 'screen', tracks, pip, countdown: s.countdown, ctx, ink, stopOnEnded: vt, cleanup: () => display.getTracks().forEach((t) => t.stop()) });
     await sess.begin();
     return sess;
   }
@@ -254,7 +264,7 @@ export async function mountRecorder(root) {
     startBtn.lastChild.textContent = 'Opening browser...';
     let r;
     try {
-      r = await api.post('/api/web/start', { url: s.url, width, height, scale: s.scale, keys: s.keys });
+      r = await api.post('/api/web/start', { url: s.url, width, height, scale: s.scale, keys: s.keys, draw: s.draw });
     } finally {
       startBtn.disabled = false;
       startBtn.lastChild.textContent = 'Start recording';
@@ -265,7 +275,7 @@ export async function mountRecorder(root) {
       const hasVideo = !!camStream;
       tracks.push({ name: hasVideo ? 'camera' : 'voice', stream: new MediaStream(camTracks), mime: pickMime(hasVideo ? (micStream ? 'av' : 'v') : 'a'), bps: 2.5e6 });
     }
-    const sess = new Session({ mode: 'website', id: r.id, tracks, countdown: false });
+    const sess = new Session({ mode: 'website', id: r.id, tracks, countdown: false, ink: s.draw ? 'website' : null });
     await sess.begin();
     return sess;
   }
@@ -288,6 +298,7 @@ export async function mountRecorder(root) {
         this.id = meta.id;
       }
       this.buildUi();
+      await this.startInk();
       window.addEventListener('beforeunload', this.guard);
       if (this.stopOnEnded) this.stopOnEnded.addEventListener('ended', () => this.stop(), { once: true });
       if (this.countdown) {
@@ -307,6 +318,39 @@ export async function mountRecorder(root) {
     }
 
     guard = (e) => { e.preventDefault(); e.returnValue = ''; };
+
+    async startInk() {
+      if (!this.ink) return;
+      if (!this.events) {
+        this.events = new EventSource('/api/ink/events');
+        this.events.onmessage = (e) => {
+          const m = JSON.parse(e.data);
+          if (m.id === this.id || (m.source === 'screen' && this.ink === 'screen')) this.renderInk(m.state);
+        };
+      }
+      if (this.ink === 'screen') {
+        const r = await api.post('/api/ink', { id: this.id, cmd: 'start' }).catch((e) => { toast(e.message, { error: true }); return null; });
+        if (r?.state && !r.state.hotkey) toast('Ctrl+Shift+D is taken by another app. Use the pen button to draw.', { ms: 6000 });
+        this.renderInk(r?.state || null);
+      } else this.renderInk((await api.post('/api/ink', { id: this.id, cmd: 'state' }).catch(() => ({}))).state);
+    }
+
+    inkCmd(cmd) {
+      return api.post('/api/ink', { id: this.id, cmd }).then((r) => this.renderInk(r.state)).catch((e) => toast(e.message, { error: true }));
+    }
+
+    renderInk(st) {
+      this.inkState = st;
+      for (const u of [this.main, this.mini]) {
+        if (!u?.pen) continue;
+        u.pen.classList.toggle('on', !!st?.drawing);
+        u.pen.disabled = !st;
+      }
+      if (!this.inkBar) return;
+      this.inkBar.classList.toggle('hidden', !st);
+      for (const b of this.inkBar.querySelectorAll('[data-tool]')) b.classList.toggle('on', st?.tool === b.dataset.tool);
+      for (const b of this.inkBar.querySelectorAll('[data-color]')) b.classList.toggle('on', st?.color === b.dataset.color);
+    }
 
     startRecorders() {
       this.uploaders = this.tracks.map((t) => new Uploader(this.id, t.name));
@@ -396,6 +440,7 @@ export async function mountRecorder(root) {
       Object.assign(this, { recorders: [], starts: {}, active: 0, since: 0, paused: false, done: false });
       const meta = await api.post('/api/recordings', { source: 'screen', tracks: Object.fromEntries(this.tracks.map((t) => [t.name, { mime: t.mime }])) });
       this.id = meta.id;
+      await this.startInk();
       for (let i = 3; i > 0; i--) { this.showCount(i); await sleep(1000); if (this.done) return; }
       this.startRecorders();
     }
@@ -403,6 +448,8 @@ export async function mountRecorder(root) {
     teardown() {
       clearInterval(this.tick);
       clearInterval(this.poll);
+      this.events?.close();
+      if (this.ink === 'screen') api.post('/api/ink', { cmd: 'stop' }).catch(() => {});
       window.removeEventListener('beforeunload', this.guard);
       this.cleanup?.();
       this.ctx?.close?.().catch(() => {});
@@ -419,11 +466,19 @@ export async function mountRecorder(root) {
         const stop = h('button.btn.rec', { onclick: () => this.stop() }, icon('stop'), 'Stop');
         const restart = this.mode === 'screen' ? h('button.btn.icon', { onclick: () => this.restart(), 'aria-label': 'Restart', 'data-tip': 'Restart' }, icon('restart')) : null;
         const trash = h('button.btn.icon', { onclick: () => this.discard(), 'aria-label': 'Discard', 'data-tip': 'Discard' }, icon('trash'));
-        return { clock, status, pause, stop, restart, trash };
+        const pen = this.ink ? h('button.btn.icon', { onclick: () => this.inkCmd('mode toggle'), disabled: true, 'aria-label': 'Draw', 'data-tip': 'Draw (Ctrl+Shift+D)' }, icon('pen')) : null;
+        return { clock, status, pause, stop, restart, trash, pen };
       };
       this.main = mk();
       const m = this.main;
-      this.overlay = h('div.live', h('div.box', m.status, m.clock, h('div.controls', m.pause, m.stop, m.restart, m.trash)));
+      this.inkBar = this.ink ? h('div.ink-bar.hidden',
+        TOOLS.map(([ic, tip, tool = ic]) => h('button.btn.icon.ghost', { 'data-tool': tool, 'aria-label': tip, 'data-tip': tip, onclick: () => this.inkCmd(`tool ${tool}`) }, icon(ic))),
+        h('span.sep'),
+        PALETTE.map((c, i) => h('button.swatch', { 'data-color': c, style: { background: c }, 'aria-label': `Color ${i + 1}`, 'data-tip': `Color (${i + 1})`, onclick: () => this.inkCmd(`color ${c}`) })),
+        h('span.sep'),
+        h('button.btn.icon.ghost', { 'aria-label': 'Undo', 'data-tip': 'Undo (Ctrl+Z)', onclick: () => this.inkCmd('undo') }, icon('undo')),
+        h('button.btn.icon.ghost', { 'aria-label': 'Clear', 'data-tip': 'Clear (C)', onclick: () => this.inkCmd('clear') }, icon('eraser'))) : null;
+      this.overlay = h('div.live', h('div.box', m.status, m.clock, h('div.controls', m.pause, m.pen, m.stop, m.restart, m.trash), this.inkBar));
       root.append(this.overlay);
       if (this.pip) {
         const d = this.pip.document;
@@ -432,7 +487,7 @@ export async function mountRecorder(root) {
         this.mini = mk();
         const n = this.mini;
         n.clock.style.cssText = 'font-size:22px;min-width:64px';
-        d.body.replaceChildren(h('div.row', { style: { padding: '0 14px', height: '76px', gap: '10px' } }, n.status.firstChild, n.clock, h('div.spacer'), n.pause, n.stop, n.trash));
+        d.body.replaceChildren(h('div.row', { style: { padding: '0 14px', height: '76px', gap: '10px' } }, n.status.firstChild, n.clock, h('div.spacer'), n.pause, n.pen, n.stop, n.trash));
         if (n.pause) n.pause.lastChild.remove();
         this.pip.addEventListener('pagehide', () => { this.pip = null; });
       }

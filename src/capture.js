@@ -46,7 +46,7 @@ export function ddagrabWorks(display = 0) {
   if (ddaCache.has(display)) return ddaCache.get(display);
   const { ffmpeg } = requireFfmpeg();
   const r = spawnSync(ffmpeg, ['-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', `ddagrab=output_idx=${display}:framerate=5`,
-    '-vf', 'hwdownload,format=bgra', '-frames:v', '1', '-f', 'null', '-'], { encoding: 'utf8', timeout: 10000 });
+    '-vf', 'hwdownload,format=bgra', '-frames:v', '1', '-f', 'null', '-'], { windowsHide: true, encoding: 'utf8', timeout: 10000 });
   const ok = r.status === 0;
   ddaCache.set(display, ok);
   return ok;
@@ -73,7 +73,7 @@ export function startCapture(opts, output) {
   args.push('-vf', filter, ...encoderArgs(fps));
   if (opts.duration) args.push('-t', String(opts.duration));
   args.push(output);
-  const p = spawn(ffmpeg, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+  const p = spawn(ffmpeg, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
   let err = '';
   p.stderr.on('data', (d) => (err += d));
   const done = new Promise((resolve, reject) => {
@@ -97,12 +97,12 @@ export function listDevices() {
   const { ffmpeg } = requireFfmpeg();
   const out = { audio: [], windows: [], displays: [] };
   if (isWin) {
-    const r = spawnSync(ffmpeg, ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], { encoding: 'utf8' });
+    const r = spawnSync(ffmpeg, ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'], { windowsHide: true, encoding: 'utf8' });
     for (const m of (r.stderr || '').matchAll(/"([^"]+)"\s+\(audio\)/g)) out.audio.push(m[1]);
     const ps = spawnSync('powershell.exe', ['-NoProfile', '-Command',
       'Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.MainWindowTitle };' +
       'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "SCREEN " + $_.Bounds.Width + "x" + $_.Bounds.Height + " " + $_.Primary }'],
-    { encoding: 'utf8' });
+    { windowsHide: true, encoding: 'utf8' });
     for (const line of (ps.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
       if (line.startsWith('SCREEN ')) {
         const [, size, primary] = line.split(' ');
@@ -110,7 +110,7 @@ export function listDevices() {
       } else out.windows.push(line);
     }
   } else if (isMac) {
-    const r = spawnSync(ffmpeg, ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''], { encoding: 'utf8' });
+    const r = spawnSync(ffmpeg, ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''], { windowsHide: true, encoding: 'utf8' });
     let section = '';
     for (const line of (r.stderr || '').split('\n')) {
       if (/video devices/i.test(line)) section = 'v';
@@ -121,7 +121,7 @@ export function listDevices() {
       else if (/screen/i.test(m[2])) out.displays.push({ index: Number(m[1]), size: m[2] });
     }
   } else {
-    const r = spawnSync('pactl', ['list', 'short', 'sources'], { encoding: 'utf8' });
+    const r = spawnSync('pactl', ['list', 'short', 'sources'], { windowsHide: true, encoding: 'utf8' });
     for (const line of (r.stdout || '').split('\n')) if (line.trim()) out.audio.push(line.split('\t')[1]);
     out.displays.push({ index: 0, size: process.env.DISPLAY || ':0' });
   }
